@@ -95,8 +95,8 @@ def _media_unread(slot: str, workflow_id: str) -> dict[str, str]:
         "slot": slot,
         "workflow_id": workflow_id,
         "message": (
-            f"the {slot} image was generated and bound to the character in Flow, but "
-            "gflow could not read its media id, so it was not saved locally."
+            f"the {slot} image is bound to the character in Flow, but gflow could not "
+            "read its media id, so it has no local copy from gflow."
         ),
     }
 
