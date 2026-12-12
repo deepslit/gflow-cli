@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A Flow submit sent behind another RPC in one batch is now read
+  ([#1990](https://github.com/ffroliva/gflow-cli/issues/1990)).** The video and `ogiZ0b` image
+  observers read the first id of a batched `batchexecute` request only, so the reply to a submit
+  sent second was ignored (exit 9). The video pre-send guard already read every id; the `ogiZ0b`
+  reference guard did not, so a batched image submit also left unchecked. A video submit that
+  still times out now lists every id of each batch and names the unwatched RPCs that carried a
+  video model key or one of the run's media ids. Whether batching is the cause of the report in
+  #1990 is not confirmed.
+
 ### Added
 
 - **Four `creative-director` image styles: `poster`, `diorama`, `character-sheet` and `mockup`.**
@@ -31,6 +42,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`movie run` no longer reports `charged: "no"` when another scene in the same run may have
+  billed.** The raised error reads `charged: "maybe"`, and where it would have said to retry it
+  says `next_action: "reconcile"`
+  ([#1968](https://github.com/ffroliva/gflow-cli/issues/1968)).
+- **A `movie run` scene that failed with an untyped error before anything was sent is recorded as
+  failed, not `submitting`** (#1968), so a resume generates it.
+
 - **The README, documentation site and package description name the project `gflow (gflow-cli)`,
   and the READMEs show the Trendshift repository badge.** The package, command and import names
   are unchanged.
@@ -54,6 +72,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `next_action="reconcile"`) naming `--project <id>`; drift and landing pages previously exited
   23, 3, 11, 31, 38 or 39. All remaining `PlaywrightTimeoutError` catches across
   `src/gflow_cli/api/` now use `engine_timeout_errors()` so Patchright's `TimeoutError` receives the same handling.
+- **An untyped exception raised inside a pre-submit or free-read step now reports
+  `charged: "no"`** ([#1968](https://github.com/ffroliva/gflow-cli/issues/1968), by
+  [@GDemay](https://github.com/GDemay)). A raw Playwright `TimeoutError` or `TargetClosedError`
+  from such a step reported `charged: "maybe"`. It now reports `"no"`, keeping
+  `next_action: "none"`, `retryable: false` and exit 1, unless a submit request was seen or
+  earlier work in the same command already billed. A pre-submit closed browser keeps
+  `charged: "no"` as `BrowserSessionClosedError` (exit 15). On the MCP, worker and `serve`
+  surfaces, an image or video generation that drives Flow's UI records `submit_attempted`
+  before the drive starts, so such an exception there is still stored `indeterminate` with `charged: "maybe"`.
+
 - **A dropdown aspect ratio is refused before submit on the experimental transports, and an
   exit 36 for a reference that only direct HTTP can send names the ratio** (#1967).
 - **Images generated through the Flow UI on the `iFxMud` wire are recorded under their media id**
