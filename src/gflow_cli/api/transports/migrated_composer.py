@@ -862,7 +862,6 @@ async def _open_projects_page(page: Page) -> None:
         at="migrated.create_project",
         page_label="flow.google.com's projects page",
         no_write_note="Create was not clicked, so no project was created.",
-        engine_errors=retryable_engine_errors(),
     )
 
 
@@ -984,6 +983,7 @@ def _post_create_rename_reconcile(
     elif isinstance(
         exc,
         (
+            UiSelectorDriftError,
             FlowAccessUnavailableError,
             FlowAccountChooserError,
             ConfigurationError,
@@ -991,8 +991,9 @@ def _post_create_rename_reconcile(
             FlowAppError,
         ),
     ):
+        what = "selector drift" if isinstance(exc, UiSelectorDriftError) else "a landing page"
         detail = (
-            f"Flow created project {project_id}, then hit a landing page during rename "
+            f"Flow created project {project_id}, then hit {what} during rename "
             f"({type(exc).__name__}: {exc.detail})."
         )
         extra_hint = getattr(exc, "remediation_hint", "")
@@ -1174,7 +1175,6 @@ async def rename_project(
             at="migrated.rename_project",
             page_label=f"flow.google.com's project page ({project_id})",
             no_write_note="No rename request was sent.",
-            engine_errors=retryable_engine_errors(),
         )
     await MigratedComposer._dismiss_dialog(page)  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]
     field = await _wait_anchor(

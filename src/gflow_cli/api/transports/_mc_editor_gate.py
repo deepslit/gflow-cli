@@ -134,7 +134,7 @@ class EditorGateMixin(AgentModeMixin):
                 target,
                 at="migrated.ensure_editor",
                 page_label=f"flow.google.com's project page ({project_id})",
-                no_write_note="Nothing was submitted or charged.",
+                no_write_note="This request submitted nothing.",
             )
         await self._dismiss_dialog(page)
         # The glue cookie banner intercepts pointer events over the composer

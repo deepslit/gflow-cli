@@ -47,10 +47,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ensure_editor`, and non-timeout navigation failures before Create (such as
   `net::ERR_INTERNET_DISCONNECTED`) now check for known landings first and raise typed retryable
   errors (`TransportTimeoutError` exit 9, `NetworkError` exit 6, or `BrowserSessionClosedError`,
-  all with `charged="no"`), while a post-create rename navigation failure inside `create_project`
-  stays non-retryable (`RpcResponseUnavailableError`, `next_action="reconcile"`) naming
-  `--project <id>`. All remaining `PlaywrightTimeoutError` catches across `src/gflow_cli/api/` now
-  use `engine_timeout_errors()` so Patchright's `TimeoutError` receives the same handling.
+  all with `charged="no"`). In a video chain, such a failure on a later link is still reported as
+  `ChainPartialError` (exit 21) with the clips already billed. **Exit code change:** after a
+  confirmed project Create, a rename that times out, loses the browser or the network, or hits
+  selector drift or a landing page now exits 7 (`RpcResponseUnavailableError`, non-retryable,
+  `next_action="reconcile"`) naming `--project <id>`; drift and landing pages previously exited
+  23, 3, 11, 31, 38 or 39. All remaining `PlaywrightTimeoutError` catches across
+  `src/gflow_cli/api/` now use `engine_timeout_errors()` so Patchright's `TimeoutError` receives the same handling.
 - **A dropdown aspect ratio is refused before submit on the experimental transports, and an
   exit 36 for a reference that only direct HTTP can send names the ratio** (#1967).
 - **Images generated through the Flow UI on the `iFxMud` wire are recorded under their media id**

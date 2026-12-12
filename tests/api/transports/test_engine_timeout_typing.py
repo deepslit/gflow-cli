@@ -11,10 +11,12 @@ import pytest
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from gflow_cli import chain
 from gflow_cli.api import _engine, _flow_bootstrap, _flow_workspace
 from gflow_cli.api.image import Model as ImageModel
 from gflow_cli.api.transports import (
     _mc_common,
+    _mc_editor_gate,
     _mc_settings_pane,
     _video_references,
     migrated_character,
@@ -27,6 +29,7 @@ from gflow_cli.api.transports import (
 from gflow_cli.errors import (
     AuthExpiredError,
     BrowserSessionClosedError,
+    ChainPartialError,
     FlowAccountChooserError,
     FlowAppError,
     NetworkError,
@@ -446,6 +449,8 @@ async def test_post_create_rename_selector_or_landing_error_still_reconciles(
     assert not is_retryable(exc.value)
     assert (exc.value.charged, exc.value.next_action) == ("no", "reconcile")
     assert f"--project {PID}" in exc.value.remediation_hint
+    if isinstance(rename_exc, UiSelectorDriftError):
+        assert "title input not accepted" in exc.value.detail
     if isinstance(rename_exc, AuthExpiredError):
         assert "oauth sign-in" in exc.value.detail
         assert "gflow auth login" in exc.value.remediation_hint
@@ -518,3 +523,120 @@ async def test_network_error_detail_omits_raw_browser_exception_text(
         await mc.create_project(page, "wanted")  # type: ignore[arg-type]
     assert "secret-tok-123" not in pre_create_exc.value.detail
     assert "accounts.example" not in pre_create_exc.value.detail
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("goto_error", "lands_on", "cause_cls"),
+    [
+        (PlaywrightTimeoutError("Timeout 45000ms exceeded."), None, TransportTimeoutError),
+        (PlaywrightError("net::ERR_INTERNET_DISCONNECTED"), None, NetworkError),
+        (
+            PlaywrightError("Target page, context or browser has been closed"),
+            None,
+            BrowserSessionClosedError,
+        ),
+        (PlaywrightError("net::ERR_ABORTED"), "https://flow.google.com/about", FlowAppError),
+    ],
+)
+async def test_later_chain_link_navigation_failure_keeps_the_billed_partials(
+    goto_error: BaseException, lands_on: str | None, cause_cls: type[Exception]
+) -> None:
+    """Link 0 is billed: link 1's "nothing was charged" hint must not reach the caller."""
+    page = _NavPage(goto_error=goto_error, goto_lands_on=lands_on)
+
+    async def generate_video(**_: Any) -> Any:
+        await mc.MigratedComposer().ensure_editor(page, PID)  # type: ignore[arg-type]
+
+    with pytest.raises(ChainPartialError) as exc:
+        await chain._generate_link(  # noqa: SLF001
+            client=SimpleNamespace(generate_video=generate_video),  # type: ignore[arg-type]
+            req=MagicMock(),
+            index=1,
+            completed_paths=[Path("link0.mp4")],
+            completed_media_ids=["media-0"],
+            on_link_started=None,
+            on_link_failed=None,
+        )
+
+    assert isinstance(exc.value.cause, cause_cls)
+    assert exit_code_for(exc.value) == 21
+    assert exc.value.partial_results == [Path("link0.mp4")]
+    assert exc.value.completed_media_ids == ["media-0"]
+    assert (exc.value.charged, exc.value.next_action) == ("yes", "reconcile")
+    assert "--resume-from" in exc.value.remediation_hint
+    assert "nothing was created or charged" not in exc.value.remediation_hint
+
+
+@pytest.mark.asyncio
+async def test_create_click_that_dispatches_during_the_postmortem_is_not_drift(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dispatched = False
+
+    class _Watch:
+        def __init__(self, *_: Any) -> None: ...
+
+        def __enter__(self) -> _Watch:
+            return self
+
+        def __exit__(self, *_: object) -> None: ...
+
+        def seen(self) -> bool:
+            return dispatched
+
+    async def evaluate(*_: Any, **__: Any) -> dict[str, Any]:
+        nonlocal dispatched
+        dispatched = True
+        return {}
+
+    monkeypatch.setattr(mc, "SubmitWatch", _Watch)
+    monkeypatch.setattr(mc, "CREATE_LATE_REQUEST_GRACE_S", 0)
+    button = SimpleNamespace(
+        click=AsyncMock(side_effect=PlaywrightTimeoutError("Timeout")), evaluate=evaluate
+    )
+
+    await mc._click_create_once(_NavPage(), button)  # type: ignore[arg-type]  # noqa: SLF001
+
+    assert dispatched
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        TransportTimeoutError(detail="slow", charged="no"),
+        NetworkError(detail="offline", charged="no"),
+    ],
+)
+async def test_agent_only_reload_spends_its_attempt_on_a_typed_navigation_failure(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    monkeypatch.setattr(_mc_editor_gate, "AGENT_ONLY_RELOAD_WAIT_S", 0)
+    composer = mc.MigratedComposer()
+    reloads = _mc_editor_gate.AGENT_ONLY_RELOADS
+    ensure = AsyncMock(side_effect=["agent_only", *[error] * reloads])
+    monkeypatch.setattr(composer, "ensure_editor", ensure)
+
+    kind = await composer.ensure_editor_for(_NavPage(), PID, needs_classic=True)  # type: ignore[arg-type]
+
+    assert kind == "agent_only"
+    assert ensure.await_count == 1 + reloads
+
+
+@pytest.mark.asyncio
+async def test_agent_only_reload_re_raises_a_closed_target(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(_mc_editor_gate, "AGENT_ONLY_RELOAD_WAIT_S", 0)
+    composer = mc.MigratedComposer()
+    monkeypatch.setattr(composer, "ensure_editor", AsyncMock(return_value="agent_only"))
+    page = _NavPage()
+    page.reload = AsyncMock(  # type: ignore[method-assign]
+        side_effect=PlaywrightError("Target page, context or browser has been closed")
+    )
+
+    with pytest.raises(PlaywrightError, match="has been closed"):
+        await composer.ensure_editor_for(page, PID, needs_classic=True)  # type: ignore[arg-type]
+
+    page.reload.assert_awaited_once()
