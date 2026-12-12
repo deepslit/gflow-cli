@@ -782,6 +782,7 @@ async def run_images(
 
 #: How long a timed-out Create click waits for a late ``jHPbke`` before calling it unsent.
 CREATE_LATE_REQUEST_GRACE_S = 1.0
+_CREATE_PROJECT_AT = "migrated.create_project"
 _CREATE_RECOVERY_HINT = (
     "Create was attempted, so Flow may have made this project. Open https://flow.google.com/ "
     "and look for the newest project (it may still carry Flow's default name) before "
@@ -866,7 +867,7 @@ async def _open_projects_page(page: Page) -> None:
     await goto_migrated(
         page,
         MIGRATED_ROOT_URL,
-        at="migrated.create_project",
+        at=_CREATE_PROJECT_AT,
         page_label="flow.google.com's projects page",
         no_write_note="Create was not clicked, so no project was created.",
     )
@@ -890,7 +891,7 @@ async def create_project(
             NEW_PROJECT_BUTTON,
             named="new-project button",
             requested=MIGRATED_ROOT_URL,
-            at="migrated.create_project",
+            at=_CREATE_PROJECT_AT,
             timeout_s=min(timeout_s, ANCHOR_TIMEOUT_S),
         )
     except retryable_engine_errors() as exc:
@@ -904,15 +905,13 @@ async def create_project(
             ) from exc
         if type(exc).__name__ == "TimeoutError":
             raise
-        await raise_if_known_landing(
-            page, requested=MIGRATED_ROOT_URL, at="migrated.create_project"
-        )
+        await raise_if_known_landing(page, requested=MIGRATED_ROOT_URL, at=_CREATE_PROJECT_AT)
         raise NetworkError(
             detail=(
                 f"Browser error before Flow's Create was clicked "
                 f"({type(exc).__name__}); no project was created."
             ),
-            route="migrated.create_project",
+            route=_CREATE_PROJECT_AT,
             remediation_hint="Re-run the command; nothing was created or charged.",
             charged="no",
             retryable=True,
