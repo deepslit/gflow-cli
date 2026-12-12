@@ -26,6 +26,7 @@ from gflow_cli.api.transports import (
 from gflow_cli.api.transports import (
     migrated_composer as mc,
 )
+from gflow_cli.api.transports._mc_page_guards import goto_migrated
 from gflow_cli.errors import (
     AuthExpiredError,
     BrowserSessionClosedError,
@@ -640,3 +641,21 @@ async def test_agent_only_reload_re_raises_a_closed_target(
         await composer.ensure_editor_for(page, PID, needs_classic=True)  # type: ignore[arg-type]
 
     page.reload.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_navigation_that_never_left_a_stale_landing_page_is_a_timeout() -> None:
+    # A pooled page can already sit on /about; goto timing out before it commits says
+    # nothing about where Flow sends this request (#1928).
+    page = _NavPage()
+    page.url = "https://flow.google.com/about"
+    page.goto = AsyncMock(side_effect=PlaywrightTimeoutError("Timeout"))  # type: ignore[method-assign]
+
+    with pytest.raises(TransportTimeoutError):
+        await goto_migrated(
+            page,  # type: ignore[arg-type]
+            f"https://flow.google.com/project/{PID}",
+            at="test",
+            page_label="the page",
+            no_write_note="nothing was submitted.",
+        )

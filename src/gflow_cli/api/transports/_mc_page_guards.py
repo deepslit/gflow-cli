@@ -270,6 +270,7 @@ async def goto_migrated(
         TransportTimeoutError,
     )
 
+    before = getattr(page, "url", "")
     try:
         try:
             await page.goto(target, wait_until="domcontentloaded", timeout=MIGRATED_NAV_TIMEOUT_MS)
@@ -281,7 +282,10 @@ async def goto_migrated(
                     charged="no",
                     retryable=True,
                 ) from exc
-            await raise_if_known_landing(page, requested=target, at=at)
+            # A pooled page may already sit on a landing page: only a URL this navigation
+            # reached says anything about this request.
+            if getattr(page, "url", "") != before:
+                await raise_if_known_landing(page, requested=target, at=at)
             if type(exc).__name__ == "TimeoutError":
                 raise TransportTimeoutError(
                     detail=(
