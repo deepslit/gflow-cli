@@ -56,8 +56,7 @@ async def _commit_slot(
     workflow_id: str,
     media_id: str,
     warnings: list[dict[str, str]],
-    local_path: str | Path | None = None,
-    check_download: bool = False,
+    local_path: str | Path | None,
 ) -> None:
     """Commit a slot's media id, or report it unread / download-missing (#1811, #1938).
 
@@ -67,7 +66,7 @@ async def _commit_slot(
     """
     if media_id:
         await client.commit_workflow(workflow_id, project_id=project_id, primary_media_id=media_id)  # type: ignore[attr-defined]
-        if check_download and local_path is None:
+        if local_path is None:
             log.warning("character_create.image_download_failed", slot=slot, media_id=media_id)
             warnings.append(_image_download_failed(slot, media_id))
         return
@@ -85,7 +84,7 @@ def _image_download_failed(slot: str, media_id: str) -> dict[str, str]:
         "media_id": media_id,
         "message": (
             f"the {slot} image ({media_id}) was bound to the character in Flow, but "
-            "downloading it locally failed; open the character in Flow to view or save the image."
+            "no local copy is available; open the character in Flow to view or save the image."
         ),
     }
 
@@ -106,6 +105,15 @@ def _persisted_slot_ref(raw: str) -> str:
     return raw if is_cloud_path(raw) else str(Path(raw).resolve())
 
 
+def _local_copy_missing(saved: str) -> bool:
+    if is_cloud_path(saved):
+        return False
+    try:
+        return not Path(saved).is_file()
+    except OSError:  # e.g. PermissionError: warn, never block the resume
+        return True
+
+
 def _prior_slot_warnings(
     prior: dict[str, object] | None,
     *,
@@ -123,8 +131,7 @@ def _prior_slot_warnings(
             warnings.append(_media_unread(slot, wf))
             continue
         saved = prior_paths.get(slot)
-        missing_local = saved is not None and not is_cloud_path(saved) and not Path(saved).is_file()
-        if slot in prior_missing or missing_local:
+        if slot in prior_missing or (saved is not None and _local_copy_missing(saved)):
             warnings.append(_image_download_failed(slot, media))
     return warnings
 
@@ -150,19 +157,12 @@ def _record_partial_with_download_status(
                 failed.append(slot)
         else:
             slot_paths[slot] = _persisted_slot_ref(str(path))
-    if failed or slot_paths:
-        recorder.record_character_partial(
-            row_id=row_id,
-            workflow_ids=workflow_ids,
-            primary_media_ids=primary_media_ids,
-            download_failed_slots=failed or None,
-            slot_paths=slot_paths or None,
-        )
-        return
     recorder.record_character_partial(
         row_id=row_id,
         workflow_ids=workflow_ids,
         primary_media_ids=primary_media_ids,
+        download_failed_slots=failed or None,
+        slot_paths=slot_paths or None,
     )
 
 
@@ -377,7 +377,6 @@ async def character_create(
                 media_id=m0,
                 warnings=warnings,
                 local_path=p0,
-                check_download=True,
             )
             workflow_ids.append(wf0)
             media_ids.append(m0)
@@ -438,7 +437,6 @@ async def character_create(
                     media_id=m1,
                     warnings=warnings,
                     local_path=p1,
-                    check_download=True,
                 )
                 workflow_ids.append(wf1)
                 media_ids.append(m1)

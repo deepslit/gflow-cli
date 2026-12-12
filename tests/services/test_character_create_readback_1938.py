@@ -439,3 +439,52 @@ async def test_saga_resume_preserves_body_download_failure_and_skips_cloud_uri_s
         assert resumed.warnings[0]["media_id"] == "media-body"
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["deleted", "unreadable"])
+async def test_saga_resume_warns_and_completes_when_saved_slot_image_is_gone_or_unreadable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+) -> None:
+    """A moved file or a PermissionError from is_file never blocks resume (#1938)."""
+    store, recorder = _recorder(tmp_path)
+    try:
+        saved_face = tmp_path / "face.png"
+        saved_face.write_bytes(b"png")
+        client1 = MagicMock()
+        client1.create_entity = AsyncMock(return_value=_ENTITY)
+        client1.generate_character_image = AsyncMock(
+            return_value=("wf-face", "media-face", saved_face)
+        )
+        client1.commit_workflow = AsyncMock(return_value=None)
+        client1.patch_entity = AsyncMock(side_effect=RuntimeError("patch 503"))
+        kwargs: dict[str, Any] = {
+            "profile_name": "default",
+            "profile_dir": tmp_path,
+            "project_id": _PROJECT,
+            "name": "Aria",
+            "face": CharacterImageRequest(prompt="face"),
+        }
+        with pytest.raises(RuntimeError, match="patch 503"):
+            await character_create(client1, recorder, **kwargs)
+
+        if fault == "deleted":
+            saved_face.unlink()
+        else:
+
+            def _denied(self: Path) -> bool:
+                raise PermissionError(13, "Access is denied")
+
+            monkeypatch.setattr(Path, "is_file", _denied)
+        client2 = MagicMock()
+        client2.patch_entity = AsyncMock(return_value=None)
+
+        resumed = await character_create(client2, recorder, **kwargs)
+
+        (warning,) = resumed.warnings
+        assert warning["type"] == "character_image_download_failed"
+        assert "no local copy is available" in warning["message"]
+    finally:
+        store.close()

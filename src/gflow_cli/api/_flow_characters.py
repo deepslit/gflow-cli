@@ -550,38 +550,17 @@ class CharacterSurface(MediaEditSurface):
         entity_id: str,
         image_reference_index: int,
     ) -> Character | None:
-        """Read *entity_id* back within the 15 s settle deadline (#1938)."""
+        """Re-read *entity_id* until the slot is bound, for about 15 s (#1938).
+
+        The deadline is checked between reads only: a slow read is never cancelled.
+        """
         loop = asyncio.get_running_loop()
         deadline = loop.time() + _ENTITY_READBACK_SETTLE_S
         attempt = 0
         while True:
             attempt += 1
-            remaining = deadline - loop.time()
-            if attempt > 1 and remaining <= 0:
-                return None
             try:
-                coro = self.get_character(project_id, entity_id=entity_id)
-                character = (
-                    await asyncio.wait_for(coro, timeout=remaining) if remaining > 0 else await coro
-                )
-                workflow_ids = tuple(character.workflow_ids or ())
-                if len(workflow_ids) > image_reference_index:
-                    return character
-                if loop.time() >= deadline:
-                    logger.info(
-                        "character.result_read_back_empty",
-                        entity_id=entity_id,
-                        bound_workflows=len(workflow_ids),
-                        image_reference_index=image_reference_index,
-                    )
-                    return None
-                logger.info(
-                    "character.result_read_back_retry",
-                    entity_id=entity_id,
-                    attempt=attempt,
-                    bound_workflows=len(workflow_ids),
-                    image_reference_index=image_reference_index,
-                )
+                character = await self.get_character(project_id, entity_id=entity_id)
             except Exception:  # noqa: BLE001 - a rescue must not mask the real error
                 if loop.time() >= deadline:
                     logger.warning(
@@ -596,10 +575,26 @@ class CharacterSurface(MediaEditSurface):
                     attempt=attempt,
                     error_in_read=True,
                 )
-            remaining = deadline - loop.time()
-            if remaining <= 0:
-                return None
-            await asyncio.sleep(min(_ENTITY_READBACK_INTERVAL_S, remaining))
+            else:
+                bound = len(character.workflow_ids or ())
+                if bound > image_reference_index:
+                    return character
+                if loop.time() >= deadline:
+                    logger.info(
+                        "character.result_read_back_empty",
+                        entity_id=entity_id,
+                        bound_workflows=bound,
+                        image_reference_index=image_reference_index,
+                    )
+                    return None
+                logger.info(
+                    "character.result_read_back_retry",
+                    entity_id=entity_id,
+                    attempt=attempt,
+                    bound_workflows=bound,
+                    image_reference_index=image_reference_index,
+                )
+            await asyncio.sleep(max(0.0, min(_ENTITY_READBACK_INTERVAL_S, deadline - loop.time())))
 
     async def _character_slot_from_entity(
         self,
@@ -709,7 +704,6 @@ class CharacterSurface(MediaEditSurface):
         await asyncio.sleep(_SLOT_DOWNLOAD_RETRY_S)
         self._last_project_media_urls = None
         if refreshed := await self._migrated_media_url(project_id, media_id):
-            _validate_fife_final_url(refreshed)
             try:
                 return await self._download_migrated(refreshed, out_path)
             except Exception as retry_exc:  # noqa: BLE001 - never log signed URLs

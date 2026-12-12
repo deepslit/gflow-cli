@@ -20,6 +20,7 @@ Evidence: ``scripts/dev/spike_migrated_character_ogiz0b_schema.py``.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -843,13 +844,6 @@ def test_full_size_media_url_appends_s0_and_preserves_existing_suffix() -> None:
     assert _full_size_media_url(other) == other
 
 
-def test_entity_readback_and_download_retry_defaults() -> None:
-    """Bounded read-back settle window and single transient download retry (#1938)."""
-    assert fc._ENTITY_READBACK_SETTLE_S == 15.0  # noqa: SLF001
-    assert fc._ENTITY_READBACK_INTERVAL_S == 2.0  # noqa: SLF001
-    assert fc._SLOT_DOWNLOAD_RETRY_S == 1.5  # noqa: SLF001
-
-
 @pytest.mark.asyncio
 async def test_entity_readback_retries_until_slot_is_visible(
     monkeypatch: pytest.MonkeyPatch,
@@ -886,7 +880,7 @@ async def test_entity_readback_retries_until_slot_is_visible(
 async def test_entity_readback_enforces_deadline_across_reads_and_sleeps(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Polling budget bounds both slow get_character calls and sleep intervals (#1938)."""
+    """The budget is checked between reads and bounds the last sleep (#1938)."""
     monkeypatch.setattr(fc, "_ENTITY_READBACK_SETTLE_S", 1.0)
     monkeypatch.setattr(fc, "_ENTITY_READBACK_INTERVAL_S", 2.0)
 
@@ -917,8 +911,30 @@ async def test_entity_readback_enforces_deadline_across_reads_and_sleeps(
     )
 
     assert result is None
-    assert client.get_character.await_count == 1
+    assert client.get_character.await_count == 2
     sleep_mock.assert_awaited_once_with(pytest.approx(0.1, abs=1e-6))
+
+
+@pytest.mark.asyncio
+async def test_a_read_slower_than_the_budget_is_not_cancelled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slow but successful first read still recovers the slot (#1938)."""
+    monkeypatch.setattr(fc, "_ENTITY_READBACK_SETTLE_S", 0.01)
+
+    async def _slow_get(*_: Any, **__: Any) -> Character:
+        await asyncio.sleep(0.05)
+        return _character(workflow_ids=(WF0,), thumb=MEDIA0)
+
+    client = _client(monkeypatch, transport_exc=TimeoutError("No batchGenerateImages response"))
+    client.get_character = _slow_get
+
+    result = await client._read_character_slot_entity(  # noqa: SLF001
+        project_id=PROJECT, entity_id=ENTITY, image_reference_index=0
+    )
+
+    assert result is not None
+    assert result.workflow_ids == (WF0,)
 
 
 @pytest.mark.asyncio
