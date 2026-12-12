@@ -63,9 +63,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   giving up on a missing slot; `_download_character_slot_image` retries a transient `Zzl0ze`
   download error once with a freshly read URL; `character_create_from_files` and
   `character_create_from_prompts` repair missing slot media IDs via the entity thumbnail /
-  `Zzl0ze` listing; and both CLI and MCP `gflow_character_create` report unresolved media IDs
-  (`character_media_unread`) or a slot with no local copy (`character_image_download_failed`) under
-  `warnings`.
+  `Zzl0ze` listing; CLI and MCP `gflow_character_create` report unresolved media IDs
+  (`character_media_unread`) under `warnings`, and the saga (`movie run`, and `character create` on
+  labs) also reports a slot with no local copy (`character_image_download_failed`).
 
 ## [0.117.0] — 2026-12-10
 

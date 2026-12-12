@@ -195,10 +195,10 @@ async def test_mcp_character_create_exposes_warnings(
         return ctx
 
     warn = {
-        "type": "character_image_download_failed",
+        "type": "character_media_unread",
         "slot": "face",
-        "media_id": "media-0",
-        "message": "download failed",
+        "workflow_id": "wf-0",
+        "message": "media id unread",
     }
     service = AsyncMock(
         return_value=CharacterCreateResult(

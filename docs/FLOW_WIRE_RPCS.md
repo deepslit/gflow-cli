@@ -214,7 +214,7 @@ direct call of the caller returned.
   ported. Each workflow's primary media id is read from `Zzl0ze`'s item slot (slot 1, metadata
   index 4) when the labs listing refuses; measured on 2026-12-08 on one account, both slots of a
   face and body character. A miss is logged with the project and workflow, the saga reports a
-  `character_media_unread` warning for the slot (`movie run` and labs `character create`), and an
+  `character_media_unread` warning for the slot (`movie run`, labs `character create`, and the editor repair on flow.google.com `character create` / `gflow_character_create`), and an
   empty id is not committed.
 
 ### Error envelope of a refused free read
