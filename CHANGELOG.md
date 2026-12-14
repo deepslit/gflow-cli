@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `character create --face-prompt` / `--body-prompt` on `flow.google.com` no longer reports
+  `charged: "no"` or `"nothing was charged"` when a post-create step (such as a body-prompt
+  unusual-activity refusal) fails after the portrait already exists
+  ([#2042](https://github.com/ffroliva/gflow-cli/issues/2042)).
+
 ## [0.118.0] — 2026-12-13
 
 ### Added
