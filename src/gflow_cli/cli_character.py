@@ -243,6 +243,7 @@ def create(
                 body_prompt=body_prompt,
                 voice=voice,
                 personality=personality,
+                model=model,
                 format_prompt=format_prompt,
                 locale=locale,
                 unported=unported,
@@ -414,6 +415,7 @@ async def _run_create_from_prompts(
     body_prompt: str | None,
     voice: str | None,
     personality: str | None,
+    model: str = "nano2",
     format_prompt: bool,
     locale: str | None,
     unported: list[str],
@@ -445,6 +447,7 @@ async def _run_create_from_prompts(
                 body_prompt=body_prompt,
                 voice=voice,
                 personality=personality,
+                model=model,
                 format_prompt=format_prompt,
                 locale=locale,
             )

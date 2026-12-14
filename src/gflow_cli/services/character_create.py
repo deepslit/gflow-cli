@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -148,6 +148,8 @@ def _record_partial_with_download_status(
     primary_media_ids: list[str],
     image_paths: list[str | None],
     prior: dict[str, object] | None = None,
+    face: CharacterImageRequest | None = None,
+    body: CharacterImageRequest | None = None,
 ) -> None:
     prior_count = len(cast("list[object]", prior.get("workflow_ids") or [])) if prior else 0
     failed = list(cast("list[str]", prior.get("download_failed_slots") or [])) if prior else []
@@ -161,12 +163,20 @@ def _record_partial_with_download_status(
                 failed.append(slot)
         else:
             slot_paths[slot] = _persisted_slot_ref(str(path))
+    slot_models = (
+        _resolved_slot_models(prior, slot_count=len(workflow_ids), face=face, body=body)
+        if face is not None
+        else None
+    )
+    slot_timestamps = _partial_slot_timestamps(prior, slot_count=len(workflow_ids))
     recorder.record_character_partial(
         row_id=row_id,
         workflow_ids=workflow_ids,
         primary_media_ids=primary_media_ids,
         download_failed_slots=failed or None,
         slot_paths=slot_paths or None,
+        slot_models=slot_models,
+        slot_timestamps=slot_timestamps,
     )
 
 
@@ -229,6 +239,70 @@ async def _rollback_if_unbilled(
             project_id=project_id,
         )
     recorder.record_character_abandoned(row_id=row_id, exc=exc)
+
+
+def _canonical_image_model(model: str | None) -> str | None:
+    """Map a CLI/request image model alias to the wire enum value stored in the catalog."""
+    if model is None:
+        return None
+    try:
+        return ImageModel.from_cli(model).value
+    except ValueError:
+        return model
+
+
+def _resolved_slot_models(
+    prior: dict[str, object] | None,
+    *,
+    slot_count: int,
+    face: CharacterImageRequest,
+    body: CharacterImageRequest | None,
+) -> list[str | None]:
+    """Preserve recorded models on resumed slots; apply the request model only to new ones."""
+    prior_wfs = cast("list[object]", prior.get("workflow_ids") or []) if prior else []
+    prior_models = list(cast("list[str | None]", prior.get("slot_models") or [])) if prior else []
+    requested: list[str | None] = [_canonical_image_model(face.model)]
+    if body is not None:
+        requested.append(_canonical_image_model(body.model))
+    models: list[str | None] = []
+    for idx in range(slot_count):
+        if idx < len(prior_models):
+            models.append(prior_models[idx])
+        elif idx < len(prior_wfs):
+            models.append(None)
+        elif idx < len(requested):
+            models.append(requested[idx])
+        else:
+            models.append(None)
+    return models
+
+
+def _resolved_character_model(
+    prior: dict[str, object] | None, *, face: CharacterImageRequest
+) -> str | None:
+    """Keep a resumed operation's recorded face model, or unknown if pre-fix."""
+    if prior and cast("list[object]", prior.get("workflow_ids") or []):
+        prior_models = cast("list[str | None]", prior.get("slot_models") or [])
+        return prior_models[0] if prior_models else None
+    return _canonical_image_model(face.model)
+
+
+def _partial_slot_timestamps(
+    prior: dict[str, object] | None, *, slot_count: int
+) -> list[str | None]:
+    """Stamp only the newly finished slot; keep resumed slots' persisted timestamps."""
+    prior_count = len(cast("list[object]", prior.get("workflow_ids") or [])) if prior else 0
+    prior_ts = list(cast("list[str | None]", prior.get("slot_timestamps") or [])) if prior else []
+    now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    out: list[str | None] = []
+    for idx in range(slot_count):
+        if idx < prior_count:
+            out.append(prior_ts[idx] if idx < len(prior_ts) else None)
+        elif idx == slot_count - 1:
+            out.append(now)
+        else:
+            out.append(None)
+    return out
 
 
 def _warn_retiring_models(profile_dir: Path, *requests: CharacterImageRequest | None) -> None:
@@ -338,6 +412,7 @@ async def character_create(
             project_id=project_id,
             entity_id=entity_id,
             name=name,
+            model=_canonical_image_model(face.model),
         )
         prior_wf_ids = []
         prior_media_ids = []
@@ -407,6 +482,8 @@ async def character_create(
                 primary_media_ids=list(media_ids),
                 image_paths=image_paths,
                 prior=prior,
+                face=face,
+                body=body,
             )
             log.info(
                 "character_create.face_done",
@@ -467,6 +544,8 @@ async def character_create(
                     primary_media_ids=list(media_ids),
                     image_paths=image_paths,
                     prior=prior,
+                    face=face,
+                    body=body,
                 )
                 log.info(
                     "character_create.body_done",
@@ -506,6 +585,10 @@ async def character_create(
             voice=voice,
             personality=personality,
             image_paths=image_paths,
+            model=_resolved_character_model(prior, face=face),
+            slot_models=_resolved_slot_models(
+                prior, slot_count=len(workflow_ids), face=face, body=body
+            ),
         )
         log.info("character_create.completed", entity_id=entity_id, name=name)
         log.info(
@@ -638,6 +721,7 @@ async def _finish_editor_create(
     name: str,
     voice: str | None,
     personality: str | None,
+    model: str | None = None,
 ) -> CharacterCreateResult:
     """Persist the editor entity immediately, then repair any missing slot media ids (#1938)."""
     row_id = _persist_editor_create(
@@ -651,6 +735,7 @@ async def _finish_editor_create(
         voice=voice,
         personality=personality,
         media_ids=created.media_ids,
+        model=model,
     )
     media_ids, warnings = await _repair_editor_media_ids(client, project_id, created)
     if row_id is not None and media_ids != created.media_ids:
@@ -661,6 +746,7 @@ async def _finish_editor_create(
             media_ids=media_ids,
             voice=voice,
             personality=personality,
+            model=model,
         )
     log.info(
         "character_create.editor_completed",
@@ -736,6 +822,7 @@ async def character_create_from_prompts(
     body_prompt: str | None = None,
     voice: str | None = None,
     personality: str | None = None,
+    model: str = "nano2",
     format_prompt: bool = False,
     locale: str | None = None,
 ) -> CharacterCreateResult:
@@ -769,6 +856,7 @@ async def character_create_from_prompts(
         name=name,
         voice=voice,
         personality=personality,
+        model=_canonical_image_model(model),
     )
 
 
@@ -780,6 +868,7 @@ def _update_editor_completed(
     media_ids: tuple[str, ...],
     voice: str | None,
     personality: str | None,
+    model: str | None = None,
 ) -> None:
     try:
         recorder.record_character_completed(
@@ -788,6 +877,7 @@ def _update_editor_completed(
             primary_media_ids=list(media_ids),
             voice=voice,
             personality=personality,
+            model=model,
         )
     except DataStoreError as exc:
         log.warning(
@@ -810,6 +900,7 @@ def _persist_editor_create(
     voice: str | None,
     personality: str | None,
     media_ids: tuple[str, ...],
+    model: str | None = None,
 ) -> str | None:
     """Record a character the editor already created, in one STARTED-then-COMPLETED pair."""
     row_id: str | None = None
@@ -821,6 +912,7 @@ def _persist_editor_create(
             entity_id=created.entity_id,
             name=name,
             source=source,
+            model=model,
         )
         recorder.record_character_completed(
             row_id=row_id,
@@ -828,6 +920,7 @@ def _persist_editor_create(
             primary_media_ids=list(media_ids),
             voice=voice,
             personality=personality,
+            model=model,
         )
     except DataStoreError as exc:
         # The character exists in Flow by now. Failing here would hide its id and invite a

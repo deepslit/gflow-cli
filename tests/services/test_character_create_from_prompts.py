@@ -7,11 +7,13 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 from gflow_cli.api.transports.migrated_character import CreatedCharacter
+from gflow_cli.data.queries import list_images
 from gflow_cli.data.recorder import OperationRecorder
 from gflow_cli.data.repository import DataRepository
 from gflow_cli.data.store import DataStore
 from gflow_cli.errors import DataStoreError
 from gflow_cli.services.character_create import character_create_from_prompts
+from gflow_cli.services.image_usage import collect_image_usage
 
 _CREATED = CreatedCharacter(entity_id="entity-1", workflow_ids=("wf-0",), media_ids=("m-0",))
 
@@ -39,17 +41,25 @@ async def _create(tmp_path: Path, recorder: OperationRecorder) -> object:
 
 
 async def test_the_operation_is_recorded_with_which_character_it_made(tmp_path: Path) -> None:
-    with DataStore.open(tmp_path / "gflow.db") as store:
+    db = tmp_path / "gflow.db"
+    with DataStore.open(db) as store:
         result = await _create(
             tmp_path, OperationRecorder(DataRepository(store), prompt_mode="store")
         )
-        (status, raw) = store.conn.execute(
-            "SELECT status, metadata_json FROM operations WHERE mode = 'character'"
+        (status, op_model, raw) = store.conn.execute(
+            "SELECT status, model, metadata_json FROM operations WHERE mode = 'character'"
         ).fetchone()
     assert result.entity_id == "entity-1"  # type: ignore[attr-defined]
     meta = json.loads(raw)
     assert status == "succeeded"
+    assert op_model == "NARWHAL"
     assert (meta["entity_id"], meta["workflow_ids"]) == ("entity-1", ["wf-0"])
+    images = list_images(db_path=db, profile="default", limit=10, offset=0)
+    assert [(img.media_id, img.model) for img in images] == [("m-0", "NARWHAL")]
+    usage = collect_image_usage(profile="default", db_path=db)
+    assert [(w["pool"], w["images"]) for w in usage["windows"]] == [
+        ("Nano Banana 2.1 & 2 Lite", 1),
+    ]
 
 
 async def test_an_editor_generated_row_left_started_is_never_resumed(tmp_path: Path) -> None:

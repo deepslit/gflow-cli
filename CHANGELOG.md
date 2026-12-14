@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Generated character images (`character create --face-prompt` / `--body-prompt` and `movie run`
+  entities) now record their image model on the operation and its output assets, so
+  `gflow data list images` reports the model and `gflow data usage` / `gflow_image_usage` counts
+  them against their model's daily limit pool ([#2043](https://github.com/ffroliva/gflow-cli/issues/2043),
+  refs [#2000](https://github.com/ffroliva/gflow-cli/issues/2000)).
+
 ## [0.118.0] — 2026-12-13
 
 ### Added

@@ -933,6 +933,7 @@ def test_the_default_model_named_explicitly_is_accepted(tmp_path: Path) -> None:
     out, prompts_saga, _ = _invoke_prompts(tmp_path, "--model", "nano2")
     assert out.exit_code == 0, out.output  # type: ignore[attr-defined]
     prompts_saga.assert_awaited_once()
+    assert prompts_saga.await_args.kwargs["model"] == "nano2"
 
 
 @pytest.mark.parametrize(
