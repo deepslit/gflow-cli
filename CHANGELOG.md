@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   three-command quick start with Cursor and VS Code install buttons, also in the README.
 
 ### Fixed
+- **Queued `out_file` confinement and `video edit` engine error handling hardened (Refs [#2066](https://github.com/ffroliva/gflow-cli/issues/2066)).** Queued image tasks validate `output_file` against `out_dir` before submitting and check each target parent with `ensure_output_parent(..., output_root=out_dir)` before downloading; queued `video extend` downloads inside `out_dir` first and relocates via `relocate_video_output(..., output_root=out_dir)` after completion; and `migrated_video_edit` catches `retryable_engine_errors()` instead of bare `PlaywrightError` so Patchright runs surface typed refusals.
 - **MCP local input files refuse UNC, device, and NT-namespace network paths before filesystem access** (Refs #2118). Image and video references, assembly clips/audio, transcription and caption inputs, and audio plans now use the shared network-path check.
 - **An MCP network input or `out_file` is accepted only when it is textually inside the
   configured output directory, as configured or as resolved.** A mapped-drive output directory
